@@ -42,9 +42,9 @@ const uint8_t kFb = 0x82;
 const unsigned kIconA = 0x18, kIconB = 0x19;         // RoadIcon bitmap areas, 305 x 44 (the top line)
 const unsigned kLanes = 0x23, kLanesAlt = 0x24;     // flat strip at the bottom, 283 x 40: lane row
 const unsigned kArea = 0x17, kStreet = 0x1a, kDist = 0x1b, kUnit = 0x1c, kDraw = 0x1f, kOther = 0x20, kBar = 0x35;
-// 6WA (extended black-panel cluster, car 2026-12-09): flat 2D arrow double-buffer (0x05/0x06, ~48..124 x 37..107),
-// big distance (0x03), small unit (0x04), overall container (0x01); no street, road shield, lanes or distance bar.
-const unsigned k6waArea = 0x01, k6waStreet = 0x0C, k6waDist = 0x11, k6waUnit = 0x0D, k6waDrawA = 0x04, k6waDrawB = 0x05;
+// F15 HUD: container 0x01 and arrow buffers 0x04/0x05.
+// The stock route shows text areas 0x10 and 0x0D together with the distance bar (0x13).
+const unsigned k6waArea = 0x01, k6waStreet = 0x0C, k6waDist = 0x10, k6waUnit = 0x0D, k6waDrawA = 0x04, k6waDrawB = 0x05;
 bool g_6wa = true;
 volatile int g_probeFktDone = 0, g_probeFktHasC01 = 0, g_probeC04 = -1;
 const int kNear = 1000;                              // metres: the maneuver arrow only from here on
