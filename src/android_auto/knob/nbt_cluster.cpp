@@ -44,8 +44,8 @@ const unsigned kLanes = 0x23, kLanesAlt = 0x24;     // flat strip at the bottom,
 const unsigned kArea = 0x17, kStreet = 0x1a, kDist = 0x1b, kUnit = 0x1c, kDraw = 0x1f, kOther = 0x20, kBar = 0x35;
 // 6WA (extended black-panel cluster, car 2026-12-09): flat 2D arrow double-buffer (0x05/0x06, ~48..124 x 37..107),
 // big distance (0x03), small unit (0x04), overall container (0x01); no street, road shield, lanes or distance bar.
-const unsigned k6waArea = 0x01, k6waDist = 0x03, k6waUnit = 0x04, k6waDrawA = 0x05, k6waDrawB = 0x06;
-bool g_6wa = false;
+const unsigned k6waArea = 0x01, k6waStreet = 0x0C, k6waDist = 0x11, k6waUnit = 0x0D, k6waDrawA = 0x04, k6waDrawB = 0x05;
+bool g_6wa = true;
 volatile int g_probeFktDone = 0, g_probeFktHasC01 = 0, g_probeC04 = -1;
 const int kNear = 1000;                              // metres: the maneuver arrow only from here on
 const uint8_t kColour = 0x02;                        // white in the palette test
@@ -77,7 +77,7 @@ void send(uint16_t fkt, const std::vector<uint8_t>& data, uint32_t tx = 4) {
     p.fkt = fkt; p.inst0 = data.size() > 0 ? data[0] : 0; p.inst1 = data.size() > 1 ? data[1] : 0; p.t = nowMs(); p.used = false;
     pthread_mutex_unlock(&g_mx);
     g_most.send(m);
-    usleep(15000);                                   // a few ms between commands, like the NBT's own bursts
+    usleep(2000);                                   // a few ms between commands, like the NBT's own bursts
 }
 // results of the cluster go to the NBT's own client; we see them on the tap. One that matches none of our commands of
 // the last 8 s = the iDrive navigation draws.
@@ -166,8 +166,27 @@ std::string toIso(const std::string& s) {
     }
     return o;
 }
-void text(unsigned inst, const std::string& iso) {
-    std::vector<uint8_t> b; put16(b, inst); b.push_back(1);          // 01 = ISO-8859-15 (car-verified, umlauts ok)
+void text(unsigned inst, const std::string& utf8) {
+    std::vector<uint8_t> b; put16(b, inst);
+    if (g_6wa) {
+        b.push_back(0);
+        for (size_t i = 0; i < utf8.size();) {
+            unsigned char c = (unsigned char)utf8[i];
+            unsigned cp = 0; size_t n = 0;
+            if (c < 0x80) { cp = c; n = 1; }
+            else if ((c & 0xE0) == 0xC0) { cp = c & 0x1F; n = 2; }
+            else if ((c & 0xF0) == 0xE0) { cp = c & 0x0F; n = 3; }
+            else if ((c & 0xF8) == 0xF0) { cp = c & 0x07; n = 4; }
+            else { ++i; continue; }
+            if (i + n > utf8.size()) break;
+            for (size_t k = 1; k < n; ++k) cp = (cp << 6) | ((unsigned char)utf8[i + k] & 0x3F);
+            i += n;
+            if (cp <= 0xFFFF) put16(b, (int)cp);
+        }
+        b.push_back(0); b.push_back(0); send(0x210, b); return;
+    }
+    std::string iso = toIso(utf8);
+    b.push_back(1);
     for (size_t i = 0; i < iso.size(); ++i) b.push_back((uint8_t)iso[i]);
     b.push_back(0); send(0x210, b);
 }
@@ -885,7 +904,7 @@ int main(int argc, char** argv) {
             printf("[cluster] show (%s navigation active)\n", g_6wa ? "6WA" : "6WB");
             if (g_6wa) {
                 clearInst(k6waDrawA); clearInst(k6waDrawB);
-                visible(k6waArea, true); visible(k6waDist, true); visible(k6waUnit, true);
+                visible(k6waArea, true); visible(k6waStreet, true); visible(k6waDist, true); visible(k6waUnit, true);
                 cur6waBuf = k6waDrawB;
             } else {
                 visible(kOther, false); clearInst(kDraw);
@@ -918,6 +937,9 @@ int main(int argc, char** argv) {
                 std::string unit = unitText(n.unit);
                 if (dist != shownDist) { text(k6waDist, dist); shownDist = dist; }
                 if (unit != shownUnit) { text(k6waUnit, unit); shownUnit = unit; }
+				std::string street = n.road;
+				if (street.size() > 24) street = street.substr(0, 24);
+				if (street != shownStreet) { text(k6waStreet, street); shownStreet = street; }
             } else {
                 if (big != drawn || ang != drawnAngle || n.lanes != drawnLanes || n.exits != drawnExits) {
                     printf("[cluster] big arrow: type %d (%lld m), next: type %d '%s'\n", big, n.dist, n.type2, n.road2.c_str());
@@ -954,7 +976,7 @@ int main(int argc, char** argv) {
                     shownShield = key;
                 }
                 if (!sh.empty()) street = fitStreet(toIso(withoutShield(n.road, sh)));
-                if (street != shownStreet) { text(kStreet, street); shownStreet = street; }
+                if (street != shownStreet) { text(kStreet, n.road); shownStreet = street; }
                 if (dist != shownDist) { text(kDist, dist); shownDist = dist; }
                 if (unit != shownUnit) { text(kUnit, unit); shownUnit = unit; }
                 // distance bar only from 1 km on (user 2026-11-10), empty at the maneuver
@@ -969,7 +991,8 @@ int main(int argc, char** argv) {
             if (!bmw) {
                 printf("[cluster] hide\n");
                 if (g_6wa) {
-                    visible(k6waDist, false); visible(k6waUnit, false);
+                    text(k6waStreet, ""); text(k6waDist, ""); text(k6waUnit, "");
+					visible(k6waStreet, false); visible(k6waDist, false); visible(k6waUnit, false);
                     clearInst(k6waDrawA); clearInst(k6waDrawB);
                     visible(k6waArea, false);
                 } else {
@@ -980,7 +1003,7 @@ int main(int argc, char** argv) {
             } else printf("[cluster] handing the cluster to the iDrive navigation\n");
             shown = false;
         }
-        usleep(250000);
+        usleep(50000);
     }
     if (shown && !(nowMs() < g_bmwUntil)) {
         if (g_6wa) {
