@@ -45,6 +45,7 @@ const unsigned kArea = 0x17, kStreet = 0x1a, kDist = 0x1b, kUnit = 0x1c, kDraw =
 // F15 HUD: container 0x01 and arrow buffers 0x04/0x05.
 // The stock route shows text areas 0x10 and 0x0D together with the distance bar (0x13).
 const unsigned k6waArea = 0x01, k6waStreet = 0x0C, k6waDist = 0x10, k6waUnit = 0x0D, k6waDrawA = 0x04, k6waDrawB = 0x05;
+const unsigned k6waBar = 0x13;
 bool g_6wa = true;
 volatile int g_probeFktDone = 0, g_probeFktHasC01 = 0, g_probeC04 = -1;
 const int kNear = 1000;                              // metres: the maneuver arrow only from here on
@@ -145,8 +146,8 @@ void swapInst(unsigned oldInst, unsigned newInst) { std::vector<uint8_t> b; put1
 void clearInst(unsigned inst) { std::vector<uint8_t> b; put16(b, inst); send(0x220, b); }
 void colour(unsigned inst, uint8_t c) { std::vector<uint8_t> b; put16(b, inst); b.push_back(c); send(0x21B, b); }
 void lineWidth(unsigned inst, uint8_t w) { std::vector<uint8_t> b; put16(b, inst); b.push_back(w); send(0x219, b); }
-void bar(int value) {
-    std::vector<uint8_t> b; put16(b, kBar);
+void bar(unsigned inst, int value) {
+    std::vector<uint8_t> b; put16(b, inst);
     b.push_back(0); b.push_back(0); b.push_back((uint8_t)(value >> 8)); b.push_back((uint8_t)value);   // i32 value
     b.push_back(2); send(0x227, b);
 }
@@ -979,12 +980,20 @@ int main(int argc, char** argv) {
                 if (street != shownStreet) { text(kStreet, n.road); shownStreet = street; }
                 if (dist != shownDist) { text(kDist, dist); shownDist = dist; }
                 if (unit != shownUnit) { text(kUnit, unit); shownUnit = unit; }
-                // distance bar only from 1 km on (user 2026-11-10), empty at the maneuver
-                if (n.dist >= 0 && n.dist < kNear) {
-                    const int v = (int)(n.dist * 255 / kNear);
-                    if (lastBar < 0 || abs(v - lastBar) >= 4) { bar(v); lastBar = v; }
-                    if (!barShown) { visible(kBar, true); barShown = true; }
-                } else if (barShown) { visible(kBar, false); barShown = false; lastBar = -1; }
+            }
+            const unsigned barInst = g_6wa ? k6waBar : kBar;
+            // Hide the bar beyond 1 km and empty it as the maneuver approaches.
+            if (n.dist >= 0 && n.dist < kNear) {
+                const int value = static_cast<int>(n.dist * 255 / kNear);
+                if (lastBar < 0 || abs(value - lastBar) >= 4 || (value == 0 && lastBar != 0)) {
+                    bar(barInst, value);
+                    lastBar = value;
+                }
+                if (!barShown) { visible(barInst, true); barShown = true; }
+            } else if (barShown) {
+                visible(barInst, false);
+                barShown = false;
+                lastBar = -1;
             }
         }
         if (!want && shown) {
@@ -993,6 +1002,7 @@ int main(int argc, char** argv) {
                 if (g_6wa) {
                     text(k6waStreet, ""); text(k6waDist, ""); text(k6waUnit, "");
 					visible(k6waStreet, false); visible(k6waDist, false); visible(k6waUnit, false);
+                    if (barShown) visible(k6waBar, false);
                     clearInst(k6waDrawA); clearInst(k6waDrawB);
                     visible(k6waArea, false);
                 } else {
@@ -1007,6 +1017,7 @@ int main(int argc, char** argv) {
     }
     if (shown && !(nowMs() < g_bmwUntil)) {
         if (g_6wa) {
+            if (barShown) visible(k6waBar, false);
             visible(k6waDist, false); visible(k6waUnit, false);
             clearInst(k6waDrawA); clearInst(k6waDrawB);
             visible(k6waArea, false);
