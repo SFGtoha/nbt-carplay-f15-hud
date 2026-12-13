@@ -3118,6 +3118,7 @@ pthread_mutex_t g_mx = PTHREAD_MUTEX_INITIALIZER;
 struct Event { int ev, arg; };
 Event g_q[32];
 int g_qn = 0;
+bool g_hmiListClosed = false;
 long long g_hmiMs = 0;      // the HMI's last list or close to the cluster (a notification to us)
 uint16_t g_hmiDev = 0;      // ... and the device it came from
 bool g_hmiHeard = false;    // any FBlock CA message from the HMI: the subscription works
@@ -3137,6 +3138,7 @@ void onKombi(const nbt::most::View& m, void*) {
     if (m.fkt != kombi::kInfo && m.fkt != kombi::kContent) return;
     pthread_mutex_lock(&g_mx);
     g_hmiMs = nowMs();
+    g_hmiListClosed = m.fkt == kombi::kInfo && m.len >= 2 && m.data[1] == 0;
     g_hmiDev = m.src;
     pthread_mutex_unlock(&g_mx);
 }
@@ -3557,6 +3559,7 @@ void step(nbt::most::Client& most) {
     for (int i = 0; i < n; ++i) q[i] = g_q[i];
     g_qn = 0;
     hmi = g_hmiMs;
+    const bool hmiListClosed = g_hmiListClosed;
     heard = g_hmiHeard;
     pthread_mutex_unlock(&g_mx);
     const long long now = nowMs();
@@ -3598,7 +3601,12 @@ void step(nbt::most::Client& most) {
             return;
         }
     }
-    if (hmi > g_cur.sentMs && now - hmi >= kHmiAfterMs) { show(most, "again, over the HMI's"); return; }
+    // Closing an HMI list does not put a new list over our media list.
+    const bool restoreList = g_cur.kind != kMedia || !hmiListClosed;
+    if (restoreList && hmi > g_cur.sentMs && now - hmi >= kHmiAfterMs) {
+        show(most, "again, over the HMI's");
+        return;
+    }
     if (g_cur.againAt && now >= g_cur.againAt) { g_cur.againAt = 0; show(most, "again, after the HMI's own"); return; }
     if (g_cur.lateAt && now >= g_cur.lateAt) { g_cur.lateAt = 0; show(most, "again, after the HMI's close"); }
 }
